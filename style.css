@@ -1,0 +1,1251 @@
+
+*,
+*::before,
+*::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  /*
+   * iOS pops its own callout ("Copy / Save Image") on a press of about a
+   * second. The torch and camera holds are 900ms, right in that window, so
+   * without this the system menu can hijack them on a real device.
+   */
+  -webkit-touch-callout: none;
+}
+
+/* Nothing here is text to be selected; a drag must never start a selection. */
+#screen-pin,
+#screen-home {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/*
+ * iOS fills the safe areas (the strip behind the home indicator) from the ROOT
+ * element's background COLOUR — a background image is clipped to the viewport
+ * box and never reaches there, which is why mirroring the wallpaper image onto
+ * <html> still left a black band along the bottom of the iPhone. syncCanvasColor()
+ * in script.js keeps this colour matched to whatever is on screen; the #000
+ * here is only the floor for the passcode screen we start on.
+ *
+ * body must stay transparent — a background on body would win the
+ * root-background propagation and hide what we just put on <html>.
+ */
+/*
+ * LAYOUT METRICS — every value that has to move with the phone.
+ *
+ * A real iPhone lock screen does not put the clock at a fixed offset: an SE
+ * sits it around 58pt down, a 14 Pro around 98pt. Hard-coding one number left
+ * the clock too high on the big models and too low on the small ones, so these
+ * are set from the device profile in applyLayout() and only defaulted here.
+ */
+/*
+ * Every one of these is overwritten by applyLayout() in script.js, computed
+ * from a PERCENTAGE of the screen. The pixel figures here are only the
+ * fallback used for the very first paint, and are the 390x844 reference.
+ * Edit LAYOUT_CONFIG in script.js, not this block.
+ */
+:root {
+  --clock-side:  26px;  /* side inset of the date + time         (% of width) */
+  --date-size:   17px;  /* date type size                        (% of width) */
+  --time-size:   90px;  /* big clock type size                   (% of width) */
+  --clock-align: center;
+
+  --date-gap:          3px;      /* date down to the clock         (% of height) */
+  --clock-weight:      600;      /* clock font weight                  (raw 100-900) */
+  --clock-tracking:    -0.0333em;/* clock letter-spacing, in its own em */
+  --clock-opacity:     1;        /* clock transparency, as iOS 26.2 offers */
+  --status-icon-scale: 1;        /* signal/wifi/battery, x their base size */
+  --home-w:            134px;    /* home indicator width            (% of width) */
+  --home-h:            5px;      /* home indicator thickness       (% of height) */
+  --home-gap:          8px;      /* above the very bottom edge     (% of height) */
+  --home-opacity:      1;        /* home indicator alpha */
+
+  /*
+   * Signed placement nudges, one pair per element. Applied with position
+   * offsets rather than transform: #bottom-bar contains the backdrop-filter
+   * buttons, and a transformed ancestor forms a backdrop root, which would
+   * clip the glass to the bar instead of sampling the wallpaper behind it.
+   */
+  /* Per-item coordinates. Nothing here is shared, which is the point: every
+     value moves exactly one thing. */
+  --clock-y:           94px;     /* clock top                    (% of height) */
+  --clock-x:           0px;      /* clock left/right nudge        (% of width) */
+  --torch-x:           40px;     /* torch from the left edge      (% of width) */
+  --torch-y:           22px;     /* torch above the bottom       (% of height) */
+  --torch-size:        52px;     /* torch diameter                (% of width) */
+  --torch-glyph:       1;        /* torch glyph, x its base size */
+  --camera-x:          40px;     /* camera from the right edge    (% of width) */
+  --camera-y:          22px;     /* camera above the bottom      (% of height) */
+  --camera-size:       52px;     /* camera diameter               (% of width) */
+  --camera-glyph:      1;        /* camera glyph, x its base size */
+  --stime-x:           34px;     /* status clock from the left    (% of width) */
+  --stime-y:           14px;     /* status clock from the top    (% of height) */
+  --stime-size:        17px;     /* status clock type size        (% of width) */
+  --sicon-x:           20px;     /* status icons from the right   (% of width) */
+  --sicon-y:           17px;     /* status icons from the top    (% of height) */
+  --home-x:            0px;      /* home indicator                (% of width) */
+  /*
+   * ONE font stack, in one place.
+   *
+   * -apple-system resolves to SF Pro on iOS — the typeface a real lock screen
+   * actually uses — so this is both more accurate than the webfont it replaces
+   * and free of any network dependency. The prop now renders identically with
+   * no signal, which the @import could not promise.
+   *
+   * Defining it once also makes a bug that was already present impossible to
+   * repeat: the big clock and the status bar clock previously carried
+   * different font-family declarations and rendered the same value in two
+   * different typefaces whenever Status Bar Time was switched on.
+   */
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+
+  --clock-color:       #ffffff;        /* Clock Color, as written */
+  --clock-rgb:         255, 255, 255;  /* Clock Color, as channels for rgba() */
+  --clock-glass-fill:  0.38;     /* glass clock body alpha */
+  --clock-glass-edge:  0.006em;  /* glass clock rim, in the clock's own em */
+
+  /*
+   * ── LIQUID GLASS (iOS 26) ──
+   * iOS 26.2 put a Liquid Glass control in Settings > Display & Brightness
+   * offering Clear and Tinted, and the two look materially different. Clear is
+   * the system default and is what these tokens describe; html.glass-tinted
+   * below is the Tinted variant. The prop has to match whichever the phone it
+   * runs on is set to, or the buttons read subtly wrong beside the real thing.
+   */
+  --glass-tint:          rgba(28, 28, 30, 0.26);
+  --glass-blur:          26px;
+  --glass-saturate:      200%;
+  --glass-brightness:    0.88;
+  --glass-sheen:         1;
+  --glass-rim-top:       rgba(255, 255, 255, 0.65);
+  --glass-rim-mid:       rgba(255, 255, 255, 0.10);
+  --glass-rim-bot:       rgba(255, 255, 255, 0.25);
+
+  /*
+   * The LIT torch, written by applyTorchLit().
+   *
+   * Kept apart from the Clear/Tinted tokens above because the lit appearance
+   * is a CHOICE (blue / white / wallpaper) crossed with the glass mode, and
+   * expressing that matrix in CSS would need one class per combination. JS
+   * resolves both together and writes the three values out here.
+   *
+   * Blue is the default because iOS 26 tints an ACTIVE control with the system
+   * accent colour, and the stock accent is blue. #0a84ff is Apple's systemBlue
+   * in dark contexts. A lit torch button is therefore blue glass with a white
+   * glyph — not the white disc with a black glyph that earlier iOS used.
+   */
+  --torch-lit-tint:       rgba(10, 132, 255, 0.55);
+  --torch-lit-brightness: 1.35;
+  --torch-lit-glow:       rgba(10, 132, 255, 0.45);
+  --torch-on-glyph:       #ffffff;
+}
+
+/*
+ * Tinted. Apple's own description is that it "increases opacity and adds more
+ * contrast" — it trades transparency for glyph legibility over a busy
+ * wallpaper. So the tint roughly doubles, the saturation lift comes back down
+ * (there is less backdrop showing to keep alive), and the rim softens, because
+ * a less transparent panel catches correspondingly less light at its edge.
+ */
+html.glass-tinted {
+  --glass-tint:          rgba(28, 28, 30, 0.58);
+  --glass-blur:          22px;
+  --glass-saturate:      150%;
+  --glass-brightness:    0.70;
+  --glass-sheen:         0.5;
+  --glass-rim-top:       rgba(255, 255, 255, 0.40);
+  --glass-rim-mid:       rgba(255, 255, 255, 0.08);
+  --glass-rim-bot:       rgba(255, 255, 255, 0.16);
+}
+
+html {
+  width: 100%;
+  height: 100%;
+  background-color: #000;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  overflow: hidden;
+}
+
+body {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-ui);
+}
+
+
+/* ── ALL SCREENS ── */
+#screen-pin,
+#screen-home,
+#screen-secret {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 100%;
+  display: none;
+  flex-direction: column;
+}
+
+/* ── SCREEN 1 PIN PAD ── */
+/*
+ * The backdrop stays fully opaque black at all times. Only #pin-content fades,
+ * so the dimmed state reads as "screen off" instead of letting the wallpaper
+ * (previously the orange body) bleed through at 85%.
+ */
+#screen-pin {
+  background: #000;
+  z-index: 100;
+  align-items: center;
+  justify-content: center;
+}
+
+#pin-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 40px;
+  transition: opacity 1s ease;
+}
+
+#pin-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+
+#pin-title {
+  font-size: 20px;
+  font-weight: 400;
+  color: #fff;
+  letter-spacing: 0.5px;
+  font-family: var(--font-ui);
+}
+
+#pin-dots {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+}
+
+.pin-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.6);
+  background: transparent;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+
+/* Filled dot — iOS turns it solid white with a slight pop. */
+.pin-dot.filled {
+  background: #fff;
+  border-color: #fff;
+  transform: scale(1.08);
+}
+
+#pin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 90px);
+  grid-template-rows: repeat(4, 90px);
+  gap: 10px;
+}
+
+.pin-btn {
+  width: 90px;
+  height: 90px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+  font-size: 34px;
+  font-weight: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  transition: background 0.12s ease, transform 0.09s ease;
+  user-select: none;
+  position: relative;
+  z-index: 999;
+  font-family: var(--font-ui);
+}
+
+.pin-btn:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/*
+ * .pressed is driven from JS rather than relying on :active. The screen
+ * changes moments after a tap, and :active can be gone before the press ever
+ * paints — which is why tapping a key used to give no feedback at all.
+ */
+.pin-btn:active,
+.pin-btn.pressed {
+  background: rgba(255, 255, 255, 0.45);
+  transform: scale(0.94);
+}
+
+.pin-btn.empty {
+  background: transparent;
+  border: none;
+  pointer-events: none;
+  cursor: default;
+}
+
+/* Invisible, but tappable — the silent clear key. */
+#pin-clear {
+  pointer-events: auto;
+}
+
+#pin-clear:active,
+#pin-clear.pressed {
+  background: transparent;
+  transform: none;
+}
+
+/* ── SCREEN 2 HOME ── */
+#screen-home {
+  z-index: 100;
+  align-items: stretch;
+  justify-content: flex-start;
+  cursor: pointer;
+  user-select: none;
+  overflow: hidden;
+  background: transparent;
+}
+
+/*
+ * WALLPAPER — now a direct child of <body> (it used to be nested inside
+ * #screen-home, which made it subject to that element's stacking context).
+ * z-index 0 puts it under every screen; #screen-home is transparent so it
+ * shows through there.
+ *
+ * The height chain degrades in order: 100lvh is the LARGE viewport height,
+ * which ignores retracting browser UI and covers the safe areas. Earlier
+ * attempts used 100dvh — the DYNAMIC height, which resolves to the SMALLEST
+ * viewport and is exactly the wrong choice here.
+ */
+#wallpaper {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100%;
+  height: 100vh;
+  height: 100lvh;
+  z-index: 0;
+  background-color: #000;
+  background-image: linear-gradient(
+    135deg,
+    #1a3a6b 0%,
+    #2d5a9e 20%,
+    #7b6fa0 45%,
+    #c4826a 70%,
+    #e8956d 100%
+  );
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  transition: background 0.5s ease;
+}
+
+/*
+ * STATUS BAR — deliberately empty. The fake signal/wifi/battery icons were
+ * removed because iOS composites its own status bar on top of web content,
+ * so ours landed directly over the real ones and rendered doubled. Kept as a
+ * 44px spacer purely so #clock-wrap keeps its existing vertical position.
+ */
+/*
+ * ── INDEPENDENT PLACEMENT ──
+ *
+ * Every item on the lock screen is absolutely positioned against #screen-home,
+ * so each one's coordinates are its own. Previously these sat in a flex column
+ * and the settings leaked into each other: raising the status bar's height
+ * pushed the clock down, and the torch and camera shared one padded row, so
+ * neither could move without the other.
+ *
+ * #status-bar and #bottom-bar survive only as markup wrappers — display:
+ * contents removes their boxes so their children position against the screen
+ * rather than against them, which is what makes the status time independent of
+ * the status bar height.
+ */
+#status-bar,
+#bottom-bar {
+  display: contents;
+}
+
+/* Held for the old flex column; nothing is in flow now. */
+#spacer {
+  display: none;
+}
+
+
+/*
+ * File inputs must stay RENDERED to be openable from script on iOS —
+ * display:none makes Safari ignore .click() without any error. Parked
+ * off-screen at 1px instead.
+ */
+/*
+ * VISIBILITY, not display.
+ *
+ * I previously wrote this as `display: none !important` on the belief that
+ * .hidden was undefined. It was not: #status-time.hidden and
+ * #status-right.hidden already existed and already worked, and they used
+ * visibility deliberately — collapsing those boxes would have let the
+ * remaining status bar content slide across. The !important override
+ * reintroduced exactly the shift they were written to prevent.
+ *
+ * visibility is the right primitive for every user of this class: it hides
+ * without ever disturbing anything else's position.
+ */
+.hidden {
+  visibility: hidden;
+}
+
+.hidden-file-input {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+#status-right {
+  position: absolute;
+  top: var(--sicon-y);
+  right: var(--sicon-x);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* visibility, not display — the flex layout must not shift when these are
+   turned off, or the clock would slide across. */
+#status-right.hidden {
+  visibility: hidden;
+}
+
+/*
+ * -apple-system first: on an iPhone that resolves to SF Pro, the actual font
+ * iOS uses for the status bar, so this matches rather than approximates.
+ */
+#status-time {
+  position: absolute;
+  top: var(--stime-y);
+  left: var(--stime-x);
+  z-index: 2;
+  font-family: var(--font-ui);
+  font-size: var(--stime-size);
+  font-weight: 600;
+  color: #fff;
+  letter-spacing: 0.1px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+}
+
+#status-time.hidden {
+  visibility: hidden;
+}
+
+/* CLOCK WRAP */
+/*
+ * The clock GROUP — date and time move together, always. Anything that should
+ * follow the clock when it is repositioned belongs in here rather than being
+ * placed on its own.
+ *
+ * The side padding only matters once the group is aligned left or right; at
+ * centre it changes nothing, since the children are narrower than the screen.
+ */
+#clock-wrap {
+  /* Absolute, so its vertical position is its own rather than whatever the
+     status bar above happened to leave. left/right carry the horizontal nudge
+     as a pair, keeping the box full width so Clock Align still has room to
+     work — and avoiding a transform, which would break the glass clock. */
+  position: absolute;
+  top: var(--clock-y);
+  left: var(--clock-x);
+  right: calc(-1 * var(--clock-x));
+  display: flex;
+  flex-direction: column;
+  align-items: var(--clock-align);
+  gap: var(--date-gap);
+  z-index: 2;
+  padding: 0 var(--clock-side);
+  flex-shrink: 0;
+}
+
+#clock-date {
+  font-size: var(--date-size);
+  color: rgba(255, 255, 255, 0.92);
+  /* Semibold, not regular. On the real lock screen the date is noticeably
+     heavier than body text; at regular it reads as a caption floating above
+     the clock rather than part of the same block. */
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  font-family: var(--font-ui);
+}
+
+#clock-time {
+  font-size: var(--time-size);
+  font-weight: var(--clock-weight);
+  opacity: var(--clock-opacity);
+  color: var(--clock-color, #ffffff);
+  /* Tracking is expressed in the clock's OWN em, so it scales with the type
+     automatically: -0.0333em is the -3px the 90px reference size used. */
+  letter-spacing: var(--clock-tracking);
+  line-height: 1.05;
+  transition: color 0.3s, opacity 0.15s;
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 20px rgba(0, 0, 0, 0.2);
+}
+
+/* SPACER */
+#spacer {
+  flex: 1;
+  z-index: 1;
+}
+
+/* BOTTOM BAR */
+/*
+ * The button GROUP — torch and camera move together. The safe-area inset keeps
+ * them clear of the real iOS home indicator; each button now carries its own
+ * they sit, and that is what the device profile and the Layout setting tune.
+ */
+
+
+/*
+ * ── THE LOCK SCREEN BUTTONS ──
+ * Apple composes Liquid Glass from three layers, and all three have to be
+ * present or it reads as a flat translucent circle:
+ *
+ *   illumination   a tint laid over a blurred, saturated sample of whatever is
+ *                  behind it — the wallpaper shows THROUGH, it is not covered
+ *   highlight      a specular sheen down the face, plus a rim that is bright
+ *                  where the light lands and fades away round the back
+ *   shadow         an outer drop shadow that lifts the control off the
+ *                  wallpaper, so the two do not read as the same plane
+ *
+ * Every value comes from the tokens above, so switching Clear/Tinted restyles
+ * both buttons and both states without touching a single rule down here.
+ *
+ * The backdrop sampled is #wallpaper at z-index 0: #screen-home is transparent
+ * and creates no backdrop root of its own, so the blur reaches it.
+ */
+/*
+ * Each button carries its own coordinates and its own size. They used to share
+ * a padded flex row, which meant one could not be nudged without dragging the
+ * other with it. Positioned, never transformed: these carry backdrop-filter,
+ * and a transformed ancestor would form a backdrop root and clip the glass to
+ * the button instead of sampling the wallpaper behind it.
+ */
+#torch-btn {
+  left: var(--torch-x);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--torch-y));
+  width: var(--torch-size);
+  height: var(--torch-size);
+}
+#camera-btn {
+  right: var(--camera-x);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--camera-y));
+  width: var(--camera-size);
+  height: var(--camera-size);
+}
+
+#torch-btn,
+#camera-btn {
+  position: absolute;
+  z-index: 2;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+
+  /* illumination */
+  background: var(--glass-tint);
+  /* The saturation lift is what sells it. A plain blur greys the wallpaper out
+     behind the glass; pushing saturation back up keeps that colour alive, and
+     that is the single biggest difference from a generic frosted panel. */
+  backdrop-filter:
+    blur(var(--glass-blur))
+    saturate(var(--glass-saturate))
+    brightness(var(--glass-brightness));
+  -webkit-backdrop-filter:
+    blur(var(--glass-blur))
+    saturate(var(--glass-saturate))
+    brightness(var(--glass-brightness));
+
+  /* shadow */
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.34);
+
+  transition:
+    background 0.22s ease,
+    box-shadow 0.22s ease,
+    -webkit-backdrop-filter 0.22s ease,
+    backdrop-filter 0.22s ease,
+    transform 0.1s ease;
+}
+
+/* highlight, part 1 — the sheen across the face: strongest at the top where
+   the light lands, with a faint bounce returning along the bottom edge. */
+#torch-btn::before,
+#camera-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: var(--glass-sheen);
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.07) 28%,
+    rgba(255, 255, 255, 0.00) 55%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+  transition: opacity 0.22s ease;
+}
+
+/* highlight, part 2 — the rim. Painted as a gradient and then masked down to a
+   hairline ring, because a plain `border` can only be one flat colour the whole
+   way round, and a uniform ring is exactly what makes a glass disc read as a
+   sticker. Wrapped in @supports so that if the mask is unavailable there is
+   simply no rim, rather than a filled circle covering the glyph. */
+@supports ((-webkit-mask-composite: xor) or (mask-composite: exclude)) {
+  #torch-btn::after,
+  #camera-btn::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    pointer-events: none;
+    padding: 1px;
+    background: linear-gradient(
+      to bottom,
+      var(--glass-rim-top) 0%,
+      var(--glass-rim-mid) 45%,
+      var(--glass-rim-bot) 100%
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    transition: background 0.22s ease;
+  }
+}
+
+/* Both highlight layers are positioned, so the glyph needs lifting over them. */
+#torch-btn svg,
+#camera-btn svg {
+  position: relative;
+  z-index: 1;
+}
+
+#torch-btn:active,
+#camera-btn:active,
+#torch-btn.pressed,
+#camera-btn.pressed {
+  background: rgba(255, 255, 255, 0.22);
+  transform: scale(0.93);
+}
+
+/*
+ * Torch lit — an ACTIVE control, which iOS 26 renders as ACCENT-TINTED GLASS.
+ *
+ * Two wrong turns are buried in this rule's history, and both were the same
+ * mistake. It began as a near-solid rgba(255,255,255,0.96) fill, which threw
+ * the material away: a white disc pasted onto the wallpaper. Then it became
+ * translucent white — better, but still the wrong colour, because an active
+ * Liquid Glass control does not go white, it takes the system accent.
+ *
+ * So the disc stays glass throughout and only its TINT changes with state. The
+ * fill never reaches opaque, and brightness() on the backdrop is what makes it
+ * read as lit from within rather than merely painted.
+ */
+#torch-btn.torch-on {
+  background: var(--torch-lit-tint);
+  backdrop-filter:
+    blur(var(--glass-blur))
+    saturate(var(--glass-saturate))
+    brightness(var(--torch-lit-brightness));
+  -webkit-backdrop-filter:
+    blur(var(--glass-blur))
+    saturate(var(--glass-saturate))
+    brightness(var(--torch-lit-brightness));
+  box-shadow:
+    0 4px 22px var(--torch-lit-glow),
+    0 2px 10px rgba(0, 0, 0, 0.18);
+}
+
+/* Lit, the disc is catching light rather than sitting in shade, so the sheen
+   flattens off and the rim brightens the whole way round. */
+#torch-btn.torch-on::before {
+  opacity: calc(var(--glass-sheen) * 0.35);
+}
+#torch-btn.torch-on::after {
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.85) 0%,
+    rgba(255, 255, 255, 0.45) 50%,
+    rgba(255, 255, 255, 0.55) 100%
+  );
+}
+
+#torch-btn.torch-on #torch-glyph {
+  fill: var(--torch-on-glyph);
+}
+
+#torch-glyph,
+#camera-glyph {
+  transition: fill 0.18s ease;
+}
+
+/* The countback dims the clock on each step. This has to MULTIPLY the Clock
+   Opacity setting rather than replace it — the animation used to write
+   opacity inline, which reset any transparency the user had chosen. */
+/*
+ * THE GLASS CLOCK (iOS 26).
+ *
+ * The real lock screen numerals are not painted solid — they are the same
+ * Liquid Glass material as the buttons, so the wallpaper reads straight through
+ * them and only their edges catch the light. A gradient clipped to the text
+ * gives the body; a hairline stroke gives the rim.
+ *
+ * The channels come from --clock-rgb, which applyClockColor() writes from the
+ * chosen Clock Color, so the glass tints rather than being locked to white.
+ * Everything else is driven by the two sliders, which is why the gradient lives
+ * here in CSS instead of being rebuilt in JS on every drag.
+ */
+#clock-time.clock-glass {
+  /*
+   * A smooth, MONOTONIC top-to-bottom fade.
+   *
+   * The previous gradient ran bright -> dark -> bright across three stops, and
+   * that dip in the middle showed up as a hard horizontal band straight across
+   * the numerals. Glass does not band; it falls off evenly. Two stops, one
+   * direction, and a gentle 1.25 -> 0.9 range so the falloff is felt rather
+   * than seen.
+   */
+  background-image: linear-gradient(
+    180deg,
+    rgba(var(--clock-rgb), calc(var(--clock-glass-fill) * 1.25)) 0%,
+    rgba(var(--clock-rgb), calc(var(--clock-glass-fill) * 0.90)) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+
+  /*
+   * The rim is BRIGHTER than the body it surrounds — that contrast is what
+   * reads as an edge catching the light. Keep it thin: a heavy stroke over a
+   * dim fill just looks like outlined text.
+   */
+  /*
+   * A text stroke is CENTRED on the outline — half of it falls inside the
+   * glyph. A translucent stroke over a translucent fill therefore compounds
+   * with that fill, leaving a brighter band just within every edge. On digits
+   * with internal corners that band is rectangular, which is why 1 and 4 grew
+   * visible boxes while rounder digits looked fine.
+   *
+   * paint-order puts the stroke UNDER the fill so the inner half is covered
+   * and only the outer half shows. Support is not universal, so Glass Edge
+   * also defaults to 0 — the gradient alone is clean on every renderer, and
+   * the slider is there if a rim is wanted on a device that handles it.
+   */
+  paint-order: stroke fill;
+  -webkit-text-stroke:
+    var(--clock-glass-edge)
+    rgba(var(--clock-rgb), calc(var(--clock-glass-fill) * 1.35));
+
+  /*
+   * The base rule's 0 2px 20px shadow is painted from the glyph OUTLINE, and
+   * goes on being painted when the fill is transparent. Behind translucent
+   * digits that reads as grey smoke filling the counters in — the opposite of
+   * see-through, and most of why this looked muddy rather than glassy.
+   *
+   * A tight shadow still lifts the clock off a pale wallpaper without
+   * flooding it.
+   */
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+/*
+ * The transparent fill lives here, NOT on the element, and only where the clip
+ * is actually supported.
+ *
+ * It used to be written inline by JS, which meant that if background-clip:text
+ * were ever unhonoured the fill would still go transparent and the clock would
+ * vanish outright — a blank lock screen mid-performance. As a guarded
+ * stylesheet rule the worst case degrades to a solid coloured clock instead.
+ */
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  #clock-time.clock-glass {
+    color: transparent;
+  }
+}
+
+#clock-time.roll-dim {
+  opacity: calc(var(--clock-opacity) * 0.4);
+}
+
+/* Glyphs sized from the button they sit in, so they hold their proportion at
+   every Button Size. The factors are each glyph's original size over the 52px
+   reference button, so at scale 1 this is pixel-identical to the fixed
+   width/height attributes it overrides. */
+#torch-btn svg {
+  /* Height measured off the real lock screen; width falls out of the symbol's
+     own 0.414 aspect rather than being guessed at. Keyed to this button's own
+     size and scale, so resizing one button leaves the other alone. */
+  height: calc(var(--torch-size) * 0.43 * var(--torch-glyph));
+  width:  calc(var(--torch-size) * 0.17782 * var(--torch-glyph));
+}
+#camera-btn svg {
+  width:  calc(var(--camera-size) * 0.45 * var(--camera-glyph));
+  height: calc(var(--camera-size) * 0.34884 * var(--camera-glyph));
+}
+
+/* Status bar icons, scaled from their own base sizes so each keeps its aspect
+   ratio rather than all three being forced to one height. */
+#status-right svg:nth-of-type(1) {
+  width:  calc(18px * var(--status-icon-scale));
+  height: calc(12px * var(--status-icon-scale));
+}
+#status-right svg:nth-of-type(2) {
+  width:  calc(17px * var(--status-icon-scale));
+  height: calc(12px * var(--status-icon-scale));
+}
+#status-right svg:nth-of-type(3) {
+  width:  calc(27px * var(--status-icon-scale));
+  height: calc(13px * var(--status-icon-scale));
+}
+
+
+/*
+ * THE HOME INDICATOR — the pill along the very bottom of a Face ID iPhone.
+ *
+ * Positioned absolutely rather than added to the flex column, so switching it
+ * on cannot shift the torch and camera row sitting above it. #screen-home is
+ * position:fixed, which is the containing block this resolves against.
+ *
+ * Hidden by default for the same reason as the two status bar halves: iOS
+ * paints its own over the safe area and the two would double up. Turn it on
+ * only where the real one is gone — Guided Access, a kiosk browser, or a
+ * native shell.
+ */
+#home-indicator {
+  position: absolute;
+  left: 50%;
+  /* The centring translate and the nudge fold into one transform; a second
+     transform property would silently replace the first. */
+  transform: translateX(calc(-50% + var(--home-x)));
+  /* Sits above the safe area, exactly as the real one does. */
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--home-gap));
+  width: var(--home-w);
+  height: var(--home-h);
+  /* Half the thickness keeps it a true pill at any height. */
+  border-radius: calc(var(--home-h) / 2);
+  background: rgba(255, 255, 255, var(--home-opacity));
+  z-index: 3;
+  pointer-events: none;
+}
+
+/* ── SCREEN 3 SECRET PANEL ── */
+#screen-secret {
+  background: #0a0a0a;
+  z-index: 200;
+  overflow-y: auto;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 20px 0 40px;
+}
+
+#secret-inner {
+  width: 88%;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: auto;
+  padding: 20px 0;
+}
+
+.secret-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: #fff;
+  text-align: center;
+  letter-spacing: 1px;
+  padding: 10px 0;
+  font-family: var(--font-ui);
+}
+
+.settings-section {
+  background: #111;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid #1e1e1e;
+}
+
+.section-title {
+  font-size: 12px;
+  color: #8b5cf6;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  font-weight: 600;
+  padding: 12px 16px 8px;
+  border-bottom: 1px solid #1e1e1e;
+  font-family: var(--font-ui);
+}
+
+.secret-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 16px;
+  border-bottom: 1px solid #1a1a1a;
+}
+
+.secret-row:last-child {
+  border-bottom: none;
+}
+
+.secret-row label {
+  font-size: 15px;
+  color: #ccc;
+  font-family: var(--font-ui);
+}
+
+.secret-row select {
+  background: #1e1e1e;
+  border: 1px solid #333;
+  color: #fff;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  width: 140px;
+  text-align: center;
+  cursor: pointer;
+  font-family: var(--font-ui);
+}
+
+#status-text {
+  font-size: 13px;
+  color: #22c55e;
+  font-family: monospace;
+  text-align: center;
+  background: #111;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #1e1e1e;
+  min-height: 42px;
+}
+
+#close-secret-btn {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid #333;
+  background: #1a1a1a;
+  color: #aaa;
+  font-size: 15px;
+  cursor: pointer;
+  width: 100%;
+  transition: all 0.15s;
+  font-family: var(--font-ui);
+}
+
+#close-secret-btn:hover {
+  background: #222;
+  color: #fff;
+}
+
+#gallery-btn {
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid #444;
+  background: #1e1e1e;
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+  font-family: var(--font-ui);
+}
+
+#gallery-btn:hover {
+  background: #2a2a2a;
+  border-color: #8b5cf6;
+  color: #c4b5fd;
+}
+
+#gallery-row {
+  display: none;
+}
+
+
+/* -- PERCENTAGE LAYOUT CONTROLS --
+   Generated by buildLayoutControls(). These rows stack the slider under its
+   label instead of sitting beside it: squeezed into the 140px the selects use,
+   a track is far too coarse to place a clock by eye. */
+.layout-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+}
+.layout-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.pct-out {
+  font-size: 12px;
+  font-family: monospace;
+  color: #8b5cf6;
+  white-space: nowrap;
+}
+/* The resolved pixel value is reference information, not the setting. */
+.pct-out .px {
+  color: #555;
+}
+.layout-row input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: #2a2a2a;
+  outline: none;
+}
+/* Deliberately large for a fingertip -- this is tuned on the phone itself. */
+.layout-row input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #8b5cf6;
+  border: 2px solid #0a0a0a;
+  cursor: pointer;
+}
+.layout-row input[type="range"]::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #8b5cf6;
+  border: 2px solid #0a0a0a;
+  cursor: pointer;
+}
+/* Groups collapse so the panel opens short. Sixteen sliders laid out flat is
+   an unusable scroll on a phone; collapsed, the whole Layout section is four
+   taps tall and you open only the one you are working on. */
+.settings-group {
+  border-bottom: 1px solid #1a1a1a;
+}
+.settings-group summary {
+  padding: 11px 16px;
+  font-size: 14px;
+  color: #ccc;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+  font-family: var(--font-ui);
+}
+.settings-group summary::-webkit-details-marker {
+  display: none;
+}
+.settings-group summary::after {
+  content: '\203a';
+  color: #666;
+  font-size: 18px;
+  transform: rotate(90deg);
+  transition: transform 0.15s ease;
+}
+.settings-group[open] summary::after {
+  transform: rotate(-90deg);
+}
+.settings-group[open] summary {
+  color: #8b5cf6;
+}
+/* Tighter than a normal .secret-row — these stack two deep. */
+.settings-group .layout-row {
+  padding: 6px 16px 12px;
+  gap: 6px;
+  border-bottom: none;
+}
+
+#layout-info {
+  font-size: 11px;
+  font-family: monospace;
+  color: #666;
+  padding: 10px 16px;
+  border-bottom: 1px solid #1a1a1a;
+}
+#reset-layout-btn {
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% - 32px);
+  margin: 12px 16px 14px;
+  padding: 9px;
+  border-radius: 8px;
+  border: 1px solid #444;
+  background: #1e1e1e;
+  color: #aaa;
+  font-size: 13px;
+  cursor: pointer;
+  font-family: var(--font-ui);
+}
+#reset-layout-btn:hover {
+  background: #2a2a2a;
+  border-color: #8b5cf6;
+  color: #c4b5fd;
+}
+
+/* ── PEEK PREVIEW ─────────────────────────────────────────────────────────
+ *
+ * While a layout slider is being dragged the settings sheet steps aside so the
+ * real lock screen can be seen changing underneath it. See the note above
+ * startPeek() in script.js for why the preview has to be the real screen at
+ * real size rather than a scaled-down mockup.
+ *
+ * visibility, not opacity. An ancestor with opacity < 1 forces its opacity onto
+ * every descendant, so the one row being dragged would fade out along with the
+ * panel it lives in — a descendant cannot opt back out. visibility is settable
+ * per element, so a hidden ancestor can hold a visible child. It also leaves
+ * every box where it was, so the sheet does not reflow behind the preview, and
+ * hidden elements stop taking pointer events while the sheet itself keeps
+ * taking them — which is what stops a stray tap reaching the lock screen and
+ * starting the countback mid-adjustment.
+ */
+body.peeking #screen-secret {
+  background: transparent;
+  transition: background 0.18s ease;
+}
+
+body.peeking #secret-inner > * {
+  visibility: hidden;
+}
+
+body.peeking .layout-row.peek-active {
+  visibility: visible;
+  position: fixed;
+  z-index: 5;
+
+  /*
+   * Deliberately the SAME horizontal box as #secret-inner: width 88%, capped at
+   * 380px, centred. A range input maps the pointer's x within its own box to a
+   * value, so if pinning the row changed its width or left edge the value would
+   * jump the instant the finger touched it. Only the vertical position moves.
+   */
+  left: 0;
+  right: 0;
+  width: 88%;
+  max-width: 380px;
+  margin: 0 auto;
+
+  padding: 12px 16px 14px;
+  border-radius: 18px;
+  border-bottom: none;              /* .secret-row draws a divider; not here */
+  background: rgba(18, 18, 20, 0.72);
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.5);
+}
+
+/* Pinned to the end of the screen opposite the item being adjusted, so the
+   control never sits on top of the thing it is moving. */
+body.peeking .layout-row.peek-bottom {
+  top: auto;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
+}
+
+body.peeking .layout-row.peek-top {
+  bottom: auto;
+  top: calc(env(safe-area-inset-top, 0px) + 20px);
+}
+
+/* "Size" on its own does not say size of what once the row is floating free of
+   its group heading. */
+body.peeking .peek-active .layout-head label::before {
+  content: attr(data-group) " · ";
+  opacity: 0.5;
+}
+
+/* ── BACKUP ─────────────────────────────────────────────────────────────── */
+#backup-note {
+  font-size: 11px;
+  color: #666;
+  padding: 10px 16px 0;
+  line-height: 1.45;
+  font-family: var(--font-ui);
+}
+
+#settings-blob {
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% - 32px);
+  margin: 10px 16px 0;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid #333;
+  background: #141414;
+  color: #9a9a9a;
+  /* Monospace and wrapped: the text is one long JSON line and this is the only
+     way to see that all of it is there before copying. */
+  font-family: monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  resize: vertical;
+  word-break: break-all;
+}
+
+#backup-buttons {
+  display: flex;
+  gap: 10px;
+  margin: 10px 16px 0;
+}
+
+#backup-buttons button {
+  flex: 1;
+  box-sizing: border-box;
+  padding: 9px;
+  border-radius: 8px;
+  border: 1px solid #444;
+  background: #1e1e1e;
+  color: #aaa;
+  font-size: 13px;
+  cursor: pointer;
+  font-family: var(--font-ui);
+}
+
+#backup-status {
+  min-height: 15px;
+  font-size: 11px;
+  padding: 8px 16px 12px;
+  line-height: 1.4;
+  font-family: var(--font-ui);
+}
+
+#backup-status.ok  { color: #4ade80; }
+#backup-status.bad { color: #f87171; }
